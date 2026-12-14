@@ -44,6 +44,8 @@ const client = new Client({
 client.monitor = new ServerMonitor(client, {
   guildId: config.guildId,
   intervalMs: config.updateIntervalSeconds * 1000,
+  trackerApiUrl: config.trackerApiUrl,
+  presenceRotateMs: config.presenceRotateSeconds * 1000,
 });
 
 client.once(Events.ClientReady, (readyClient) => {

@@ -4,6 +4,7 @@ import { buildServerEmbed, buildStatusChangeEmbed } from '../utils/embeds.js';
 import { resolveTextChannel } from '../utils/channels.js';
 import { logger } from '../utils/logger.js';
 import { fetchServer, getGameInfo } from './gamemonitoring.js';
+import { fetchOnlineDrivers } from './tracker.js';
 
 const DELAY_BETWEEN_REQUESTS_MS = 1_000;
 
@@ -16,27 +17,39 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class ServerMonitor {
   /**
    * @param {import('discord.js').Client} client
-   * @param {{ guildId: string, intervalMs: number }} options
+   * @param {{ guildId: string, intervalMs: number, trackerApiUrl?: string, presenceRotateMs?: number }} options
    */
-  constructor(client, { guildId, intervalMs }) {
+  constructor(client, { guildId, intervalMs, trackerApiUrl = '', presenceRotateMs = 20_000 }) {
     this.client = client;
     this.guildId = guildId;
     this.intervalMs = intervalMs;
+    this.trackerApiUrl = trackerApiUrl;
+    this.presenceRotateMs = presenceRotateMs;
     this.timer = null;
+    this.presenceTimer = null;
     this.running = false;
     this.pending = false;
+    this.presenceIndex = 0;
+    this.serverStats = { online: 0, total: 0 };
+    this.driverCount = null;
+    this.lastDriverFetchOk = true;
   }
 
   start() {
     if (this.timer) return;
-    logger.info(`Monitor dimulai, interval ${this.intervalMs / 1000} detik.`);
+    logger.info(
+      `Monitor dimulai, interval ${this.intervalMs / 1000} detik (rotasi presence tiap ${this.presenceRotateMs / 1000} detik).`,
+    );
     void this.tick();
     this.timer = setInterval(() => void this.tick(), this.intervalMs);
+    this.presenceTimer = setInterval(() => void this.rotatePresence(), this.presenceRotateMs);
   }
 
   stop() {
     clearInterval(this.timer);
     this.timer = null;
+    clearInterval(this.presenceTimer);
+    this.presenceTimer = null;
   }
 
   /** Jalankan pengecekan segera (misalnya setelah /server add atau /config diubah). */
@@ -78,7 +91,54 @@ export class ServerMonitor {
       if (isOnline) online += 1;
     }
 
-    this.updatePresence(online, servers.length);
+    this.serverStats = { online, total: servers.length };
+    await this.refreshDriverCount();
+    this.applyPresence();
+  }
+
+  async refreshDriverCount() {
+    if (!this.trackerApiUrl) return;
+    try {
+      const { count } = await fetchOnlineDrivers(this.trackerApiUrl);
+      this.driverCount = count;
+      this.lastDriverFetchOk = true;
+    } catch (error) {
+      if (this.lastDriverFetchOk) {
+        logger.warn(`Gagal mengambil jumlah driver online: ${error.message}`);
+        this.lastDriverFetchOk = false;
+      }
+    }
+  }
+
+  async rotatePresence() {
+    const slots = this.buildPresenceLabels();
+    if (slots.length === 0) return;
+
+    this.presenceIndex = (this.presenceIndex + 1) % slots.length;
+
+    // Segarkan angka driver tepat sebelum slot "X Driver Online" ditampilkan
+    if (this.presenceIndex === 0 && this.trackerApiUrl) {
+      await this.refreshDriverCount();
+    }
+
+    this.applyPresence();
+  }
+
+  buildPresenceLabels() {
+    const labels = [];
+    if (this.driverCount !== null) {
+      labels.push(`${this.driverCount} Driver Online`);
+    }
+    const { online, total } = this.serverStats;
+    labels.push(total === 0 ? 'Server ETS2 & ATS' : `${online}/${total} Server Online`);
+    return labels;
+  }
+
+  applyPresence() {
+    const labels = this.buildPresenceLabels();
+    if (labels.length === 0) return;
+    const name = labels[this.presenceIndex % labels.length];
+    this.client.user?.setActivity({ name, type: ActivityType.Watching });
   }
 
   /** @returns {Promise<boolean>} true jika server online. */
@@ -154,10 +214,5 @@ export class ServerMonitor {
     } catch (error) {
       logger.warn(`Gagal kirim notifikasi server #${entry.gm_id}: ${error.message}`);
     }
-  }
-
-  updatePresence(online, total) {
-    const name = total === 0 ? 'server ETS2 & ATS' : `${online}/${total} server online`;
-    this.client.user?.setActivity({ name, type: ActivityType.Watching });
   }
 }

@@ -15,6 +15,7 @@ function required(name) {
 }
 
 const MIN_INTERVAL_SECONDS = 30;
+const MIN_PRESENCE_ROTATE_SECONDS = 15;
 
 export const config = Object.freeze({
   token: required('DISCORD_TOKEN'),
@@ -24,5 +25,10 @@ export const config = Object.freeze({
   updateIntervalSeconds: Math.max(
     MIN_INTERVAL_SECONDS,
     Number.parseInt(process.env.UPDATE_INTERVAL_SECONDS ?? '', 10) || 60,
+  ),
+  trackerApiUrl: (process.env.TRACKER_API_URL?.trim() || 'https://companion.nismara.web.id').replace(/\/+$/, ''),
+  presenceRotateSeconds: Math.max(
+    MIN_PRESENCE_ROTATE_SECONDS,
+    Number.parseInt(process.env.PRESENCE_ROTATE_SECONDS ?? '', 10) || 20,
   ),
 });
